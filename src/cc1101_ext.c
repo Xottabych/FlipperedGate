@@ -135,15 +135,19 @@ Cc1101InitStatus cc1101_ext_init(AppState* app) {
      * Guard against double-enable (calling enable twice is undefined on the
      * charger IC and can leave the boost converter in a bad state).
      * furi_hal_power_enable_otg() waits 30 ms itself and reports whether the
-     * boost converter really came up. */
+     * boost converter came up. A `false` is NOT fatal: while USB is plugged in the
+     * charger does not boost, but pin 1 carries the 5 V from USB anyway. So the
+     * result is only used to explain a missing chip below. */
+    bool otg_failed = false;
     if(!app->otg_enabled) {
-        if(!furi_hal_power_enable_otg()) {
-            FURI_LOG_W("CC1101", "5V (OTG) did not come up");
+        if(furi_hal_power_enable_otg()) {
+            app->otg_enabled = true;
+            furi_delay_ms(20); /* let the CC1101 power up */
+        } else {
+            FURI_LOG_W("CC1101", "5V (OTG) did not come up (USB power?)");
             furi_hal_power_disable_otg();
-            return Cc1101InitNoPower;
+            otg_failed = true;
         }
-        app->otg_enabled = true;
-        furi_delay_ms(20); /* let the CC1101 power up */
     }
 
     /* Configure GPIO directions */
@@ -178,7 +182,7 @@ Cc1101InitStatus cc1101_ext_init(AppState* app) {
             furi_hal_power_disable_otg();
             app->otg_enabled = false;
         }
-        return Cc1101InitNotFound;
+        return otg_failed ? Cc1101InitNoPower : Cc1101InitNotFound;
     }
 
     /* Write modulation-appropriate register configuration */

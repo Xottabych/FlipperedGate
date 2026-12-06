@@ -153,7 +153,7 @@ bool scene_main_menu_on_event(void* context, SceneManagerEvent event) {
                     app->save_path,
                     sizeof(app->save_path),
                     "%s",
-                    (st == Cc1101InitNoPower) ? "5V on GPIO failed!\nCharge the battery." :
+                    (st == Cc1101InitNoPower) ? "CC1101 not found!\nCheck wiring and 5V." :
                                                 "CC1101 not found!\nCheck SPI wiring.");
                 scene_manager_next_scene(app->scene_manager, SceneSuccess);
                 return true;

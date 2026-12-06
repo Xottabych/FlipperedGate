@@ -89,8 +89,8 @@
 
 typedef enum {
     Cc1101InitOk,
-    Cc1101InitNoPower,  /* 5 V on GPIO pin 1 did not come up */
-    Cc1101InitNotFound, /* 5 V is up but the chip does not answer on SPI */
+    Cc1101InitNoPower,  /* chip does not answer and the 5 V boost did not come up either */
+    Cc1101InitNotFound, /* chip does not answer on SPI */
 } Cc1101InitStatus;
 
 Cc1101InitStatus cc1101_ext_init(AppState* app);
