@@ -5,6 +5,11 @@
 
 #define MENU_ITEM_COUNT 4
 
+/* Menu choices travel as custom events. Their own id range keeps them apart from
+ * AppCustomEvent (0x200..): a scanner event that arrives late, after the scene
+ * has already changed, must not be read as a menu choice. */
+#define MENU_EVENT_BASE 0x100
+
 typedef enum {
     MenuItemStartScan = 0,
     MenuItemRecent    = 1,
@@ -94,7 +99,8 @@ static bool menu_input_cb(InputEvent* event, void* context) {
                 m->selected = (m->selected + 1) % MENU_ITEM_COUNT;
                 consumed    = true;
             } else if(event->key == InputKeyOk) {
-                view_dispatcher_send_custom_event(app->view_dispatcher, m->selected);
+                view_dispatcher_send_custom_event(
+                    app->view_dispatcher, MENU_EVENT_BASE + m->selected);
                 consumed = true;
             }
         },
@@ -131,12 +137,19 @@ void scene_main_menu_on_enter(void* context) {
 bool scene_main_menu_on_event(void* context, SceneManagerEvent event) {
     AppState* app = context;
     if(event.type != SceneManagerEventTypeCustom) return false;
+    if(event.event < MENU_EVENT_BASE || event.event >= MENU_EVENT_BASE + MENU_ITEM_COUNT) {
+        return false; /* not a menu choice */
+    }
+    uint32_t item = event.event - MENU_EVENT_BASE;
 
-    if(event.event == MenuItemStartScan) {
+    if(item == MenuItemStartScan) {
         if(app->antenna_mode == AntennaExternal) {
             FURI_LOG_I("GateApp", "scan: cc1101_ext_init");
             app->cc1101_present = cc1101_ext_init(app);
             if(!app->cc1101_present) {
+                /* The error screen shows an error only when there is no capture;
+                 * a stale capture from an earlier scan would be shown instead. */
+                app->capture_len = 0;
                 snprintf(
                     app->save_path,
                     sizeof(app->save_path),
@@ -156,17 +169,17 @@ bool scene_main_menu_on_event(void* context, SceneManagerEvent event) {
         return true;
     }
 
-    if(event.event == MenuItemRecent) {
+    if(item == MenuItemRecent) {
         scene_manager_next_scene(app->scene_manager, SceneRecent);
         return true;
     }
 
-    if(event.event == MenuItemDecode) {
+    if(item == MenuItemDecode) {
         scene_manager_next_scene(app->scene_manager, SceneDecode);
         return true;
     }
 
-    if(event.event == MenuItemSettings) {
+    if(item == MenuItemSettings) {
         scene_manager_next_scene(app->scene_manager, SceneSettings);
         return true;
     }

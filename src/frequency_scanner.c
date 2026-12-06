@@ -1,5 +1,6 @@
 #include "frequency_scanner.h"
 #include <furi_hal_subghz.h>
+#include <lib/subghz/devices/cc1101_configs.h>
 
 /* ── Frequency tables ────────────────────────────────────────────────────── */
 
@@ -63,11 +64,17 @@ void freq_scanner_init(AppState* app) {
     }
 
     if(app->antenna_mode == AntennaInternal) {
-        furi_hal_subghz_reset();
+        /* The preset is what makes GD0 output the demodulated pulse stream
+         * (IOCFG0=0x0D) and sets OOK/2-FSK. furi_hal_subghz_load_custom_preset()
+         * resets the radio itself. Without it the radio stays in its factory
+         * packet mode, RSSI works but async RX never sees a pulse. */
+        furi_hal_subghz_load_custom_preset(
+            (app->modulation == ModFSK) ?
+                subghz_device_cc1101_preset_2fsk_dev47_6khz_async_regs :
+                subghz_device_cc1101_preset_ook_650khz_async_regs);
         furi_hal_subghz_set_frequency_and_path(start_freq_hz);
         furi_hal_subghz_rx();
         app->subghz_started = true;
-        app->subghz_in_rx   = true;
     } else if(app->cc1101_present) {
         cc1101_apply_modulation(app);
         cc1101_set_frequency(app, start_freq_hz / 1000000.0f);
@@ -85,19 +92,12 @@ void freq_scanner_start(AppState* app) {
 
 void freq_scanner_stop(AppState* app) {
     if(app->antenna_mode == AntennaInternal) {
-        /* Only call idle/sleep if we actually started the subghz subsystem.
-         * furi_hal_subghz_idle asserts state==Rx|Tx; calling it without a
-         * prior furi_hal_subghz_rx (e.g. on exit from settings without scanning)
-         * would panic. */
+        /* Only touch the radio if this scan actually started it.
+         * Caller contract: signal_capture_stop() runs first. furi_hal_subghz_sleep()
+         * furi_check()s state == Idle and async RX is a different state.
+         * furi_hal_subghz_idle() itself has no state check (safe to repeat). */
         if(app->subghz_started) {
-            /* Only call idle() when the radio is actually in Rx state.
-             * furi_hal_subghz_stop_async_rx() already transitions to Idle;
-             * calling idle() again would fail the firmware's furi_check
-             * (state == Rx||Tx) and trigger furi_crash → BusFault. */
-            if(app->subghz_in_rx) {
-                furi_hal_subghz_idle();
-                app->subghz_in_rx = false;
-            }
+            furi_hal_subghz_idle();
             furi_hal_subghz_sleep();
             app->subghz_started = false;
         }
@@ -108,22 +108,9 @@ void freq_scanner_stop(AppState* app) {
     app->capture_done_flag = false;
 }
 
-void freq_scanner_tick(void* context) {
-    AppState* app = context;
-
-    /* This runs in the FuriTimer service thread. While a capture is in progress
-     * (or just finished), the capture path owns the radio: the async-RX DMA/ISR
-     * on the internal CC1101 — or the GDO0 edge ISR on the external one — is
-     * actively driving it. Reading RSSI here would issue a concurrent SPI/HAL
-     * access to the same peripheral from a different thread, which races the
-     * capture engine and can fault. Just poke the UI thread so it can poll
-     * capture_done_flag and advance, then bail out without touching hardware. */
-    if(app->capturing ||
-       __atomic_load_n(&app->capture_done_flag, __ATOMIC_ACQUIRE)) {
-        view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventScanTick);
-        return;
-    }
-
+bool freq_scanner_tick(AppState* app) {
+    /* Main thread only (see header). The caller guarantees no capture is running,
+     * so the radio is in plain Rx and nobody else is using it. */
     const FreqEntry* table;
     uint8_t count;
     scanner_select_table(app, &table, &count);
@@ -141,23 +128,19 @@ void freq_scanner_tick(void* context) {
     }
     app->current_rssi = rssi;
 
-    view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventScanTick);
-
     if(rssi > app->rssi_threshold) {
         if(app->scan_mode == ScanModeFixed) {
             app->capture_freq_hz = app->fixed_freq_hz;
         } else {
             app->capture_freq_hz = table[app->freq_index].freq_hz;
         }
-        app->capturing = true;
-        view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventSignalFound);
-        return;
+        return true;
     }
 
     /* In fixed mode, don't hop — just stay on the configured frequency */
     if(app->scan_mode == ScanModeFixed) {
         app->dwell_start_tick = furi_get_tick();
-        return;
+        return false;
     }
 
     uint32_t now = furi_get_tick();
@@ -168,10 +151,8 @@ void freq_scanner_tick(void* context) {
 
         if(app->antenna_mode == AntennaInternal) {
             furi_hal_subghz_idle();
-            app->subghz_in_rx = false;
             furi_hal_subghz_set_frequency_and_path(next_hz);
             furi_hal_subghz_rx();
-            app->subghz_in_rx = true;
         } else {
             cc1101_set_frequency(app, next_mhz);
             cc1101_enter_rx(app);
@@ -179,4 +160,5 @@ void freq_scanner_tick(void* context) {
         app->current_freq_mhz = next_mhz;
         app->dwell_start_tick  = now;
     }
+    return false;
 }

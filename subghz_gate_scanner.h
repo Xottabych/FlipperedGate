@@ -40,9 +40,12 @@ typedef enum {
     AppViewCount,
 } AppView;
 
+/* Custom event ids. The main menu uses its own range (0x100..), see
+ * MENU_EVENT_BASE in scene_main_menu.c, so a stale scanner event can never be
+ * read as a menu choice after the scene has changed. */
 typedef enum {
-    AppCustomEventScanTick,
-    AppCustomEventSignalFound,
+    AppCustomEventScanTick = 0x200, /* posted by the scan timer; handled in the main thread */
+    AppCustomEventScanStop,         /* Back pressed on the scanning screen */
     AppCustomEventCaptureDone,
     AppCustomEventSaveOk,
     AppCustomEventSaveError,
@@ -100,12 +103,11 @@ typedef struct {
     bool          gdo0_int_registered; /* true while the GDO0 edge interrupt is installed */
     bool          otg_enabled;          /* true while furi_hal_power_enable_otg has been called */
     bool          subghz_started;       /* true while furi_hal_subghz has been initialised */
-    bool          subghz_in_rx;         /* true while radio is in Rx state (not Idle/AsyncRx) */
     uint32_t      cpu_mhz;             /* cached CPU clock = 64 for STM32WB55 */
     uint32_t  last_capture_hash;
     uint32_t  last_capture_ts;
     uint32_t  last_edge_tick;
-    bool      edge_level;
+    bool      capture_synced;       /* external capture: first GDO0 edge seen, durations are valid from now on */
 
     /* Settings */
     int8_t          squelch_threshold;

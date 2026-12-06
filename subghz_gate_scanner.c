@@ -23,10 +23,15 @@ static bool app_custom_event_cb(void* context, uint32_t custom_event) {
     return scene_manager_handle_custom_event(app->scene_manager, custom_event);
 }
 
-/* ── Scan timer callback (posts to main thread) ─────────────────────────── */
+/* ── Scan timer callback ────────────────────────────────────────────────── */
 
+/* Runs in the FuriTimer thread. It must NOT touch the radio or the GPIOs: the
+ * main thread starts/stops the radio and the capture, and furi_timer_stop() does
+ * not wait for a callback that is already running. It only wakes the main
+ * thread; the scanning scene does the RSSI read and the hop. */
 static void scan_timer_cb(void* context) {
-    freq_scanner_tick(context);
+    AppState* app = context;
+    view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventScanTick);
 }
 
 /* ── Application lifecycle ──────────────────────────────────────────────── */
@@ -140,15 +145,14 @@ AppState* app_alloc(void) {
 }
 
 void app_free(AppState* app) {
-    /* Stop the scan timer FIRST so that freq_scanner_tick() can no longer
-     * fire and issue concurrent SPI / HAL calls while we tear down the radio.
-     * furi_timer_stop() is synchronous — it blocks until the timer daemon
-     * processes the stop command (and any in-flight callback finishes). */
+    /* Stop the timer first. It is not synchronous (a callback may still be
+     * running), but the callback only posts an event to the dispatcher, which is
+     * still alive until the end of this function. All radio access is in this
+     * thread, so the teardown below cannot race it. */
     FURI_LOG_I("GateApp", "free: timer stop");
     furi_timer_stop(app->scan_timer);
 
-    /* Now it is safe to stop the capture engine and radio — no concurrent
-     * access from the timer thread is possible. */
+    /* Order matters: capture first (leaves async RX), then the radio. */
     FURI_LOG_I("GateApp", "free: capture/scanner stop");
     signal_capture_stop(app);
     freq_scanner_stop(app);

@@ -247,7 +247,7 @@ void scene_success_on_enter(void* context) {
                         /* Frame extraction failed — can't decode timing */
                         snprintf(m->kl_sn_str, sizeof(m->kl_sn_str), "Cannot parse frame");
                         snprintf(m->kl_id_str, sizeof(m->kl_id_str), "Rolling (RAW saved)");
-                        snprintf(m->kl_hop_str, sizeof(m->kl_hop_str), "");
+                        m->kl_hop_str[0] = '\0';
                     }
                     m->waveform_len = 0;
                 } else {
@@ -273,6 +273,13 @@ bool scene_success_on_event(void* context, SceneManagerEvent event) {
     if(event.type != SceneManagerEventTypeCustom) return false;
 
     if(event.event == AppCustomEventSaveOk) {
+        /* OK does nothing on an error screen, and a second OK must not write a
+         * second file. */
+        bool already = false;
+        with_view_model(
+            app->view_success, SuccessModel* m, { already = m->saved || m->is_error; }, false);
+        if(already) return true;
+
         bool ok = file_manager_save(app);
         with_view_model(
             app->view_success,
@@ -290,7 +297,8 @@ bool scene_success_on_event(void* context, SceneManagerEvent event) {
                 }
             },
             true);
-        scene_manager_search_and_switch_to_previous_scene(app->scene_manager, SceneMainMenu);
+        /* Stay on this screen so the result is visible; Back leaves. */
+        notification_message(app->notifications, ok ? &sequence_success : &sequence_error);
         return true;
     }
 

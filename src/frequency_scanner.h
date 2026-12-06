@@ -38,4 +38,8 @@ extern const uint8_t   freq_table_315_count;
 void freq_scanner_init(AppState* app);
 void freq_scanner_start(AppState* app);
 void freq_scanner_stop(AppState* app);
-void freq_scanner_tick(void* context); /* FuriTimer callback */
+/* One scan step: read RSSI on the current frequency, hop when the dwell time is
+ * over. Returns true when RSSI is above the threshold (caller starts a capture).
+ * MAIN THREAD ONLY: it talks to the radio, which must never happen from the
+ * FuriTimer thread. The timer only posts AppCustomEventScanTick. */
+bool freq_scanner_tick(AppState* app);

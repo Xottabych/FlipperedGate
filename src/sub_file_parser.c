@@ -38,7 +38,7 @@ bool sub_file_parse(AppState* app, const char* path) {
             if(c == '\n' || c == '\r') {
                 hdr[hdr_pos] = '\0';
                 if(strncmp(hdr, "Frequency:", 10) == 0)
-                    freq = (uint32_t)atol(hdr + 10);
+                    freq = (uint32_t)strtoul(hdr + 10, NULL, 10);
                 hdr_pos = 0;
             } else {
                 if(hdr_pos < (uint16_t)(sizeof(hdr) - 1))

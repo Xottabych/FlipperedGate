@@ -1,6 +1,15 @@
 #include "signal_capture.h"
 #include <furi_hal_subghz.h>
 
+/* Called from the capture ISRs when a capture is complete.
+ * ORDER MATTERS: the done flag is published before `capturing` drops, so the
+ * main thread, which reads `capturing` first and the flag second, can never
+ * see "not capturing" together with "not done" for a finished capture. */
+static inline void capture_finish(AppState* app) {
+    __atomic_store_n(&app->capture_done_flag, true, __ATOMIC_RELEASE);
+    app->capturing = false;
+}
+
 /* ── GDO0 interrupt handler (external CC1101) ───────────────────────────── */
 
 void signal_capture_gdo0_cb(void* context) {
@@ -15,26 +24,34 @@ void signal_capture_gdo0_cb(void* context) {
      * indirection is unsafe in ISR context and can cause INVSTATE UsageFault. */
     uint32_t cpu_mhz    = app->cpu_mhz;
 
-    bool     level      = furi_hal_gpio_read(app->pin_gd0);
+    bool     level      = furi_hal_gpio_read(app->pin_gd0); /* level AFTER this edge */
     uint32_t elapsed_us = (cpu_mhz > 0) ? ((now_cycles - app->last_edge_tick) / cpu_mhz) : 0;
     app->last_edge_tick   = now_cycles;
+
+    /* The first edge only starts the clock. The time since capture start is idle
+     * time, not a pulse, and must not end up in the buffer. */
+    if(!app->capture_synced) {
+        app->capture_synced = true;
+        return;
+    }
 
     if(elapsed_us < CAPTURE_MIN_PULSE_US) return;
 
     if(elapsed_us > CAPTURE_GAP_TIMEOUT_US && app->capture_len > 0) {
-        app->capturing = false;
-        __atomic_store_n(&app->capture_done_flag, true, __ATOMIC_RELEASE);
+        capture_finish(app);
         return;
     }
 
     if(app->capture_len >= CAPTURE_BUFFER_SIZE) {
-        app->capturing = false;
-        __atomic_store_n(&app->capture_done_flag, true, __ATOMIC_RELEASE);
+        capture_finish(app);
         return;
     }
 
+    /* `elapsed_us` is how long the line stayed at the level BEFORE this edge.
+     * So after a rising edge it was a space (negative), after a falling edge a
+     * mark (positive). Same sign convention as the internal radio and .sub files. */
     app->capture_buf[app->capture_len++] =
-        level ? (int32_t)elapsed_us : -(int32_t)elapsed_us;
+        level ? -(int32_t)elapsed_us : (int32_t)elapsed_us;
 }
 
 /* ── Async RX callback (internal CC1101 via furi_hal_subghz) ────────────── */
@@ -46,14 +63,12 @@ static void internal_capture_cb(bool level, uint32_t duration, void* context) {
     if(duration < CAPTURE_MIN_PULSE_US) return;
 
     if(duration > CAPTURE_GAP_TIMEOUT_US && app->capture_len > 0) {
-        app->capturing = false;
-        __atomic_store_n(&app->capture_done_flag, true, __ATOMIC_RELEASE);
+        capture_finish(app);
         return;
     }
 
     if(app->capture_len >= CAPTURE_BUFFER_SIZE) {
-        app->capturing = false;
-        __atomic_store_n(&app->capture_done_flag, true, __ATOMIC_RELEASE);
+        capture_finish(app);
         return;
     }
 
@@ -74,6 +89,7 @@ void signal_capture_start(AppState* app) {
         app->capture_rx_started = true;
         furi_hal_subghz_start_async_rx(internal_capture_cb, app);
     } else {
+        app->capture_synced = false; /* wait for the first edge before timing pulses */
         app->last_edge_tick = DWT->CYCCNT;
         furi_hal_gpio_init(
             app->pin_gd0, GpioModeInterruptRiseFall, GpioPullNo, GpioSpeedVeryHigh);
@@ -91,9 +107,6 @@ void signal_capture_stop(AppState* app) {
         if(app->capture_rx_started) {
             furi_hal_subghz_stop_async_rx();
             app->capture_rx_started = false;
-            /* stop_async_rx transitions state to Idle — idle() must NOT be called
-             * afterwards or the firmware furi_check (state==Rx||Tx) will fire. */
-            app->subghz_in_rx = false;
         }
     } else {
         /* Guard: remove_int_callback on a pin that never had a callback

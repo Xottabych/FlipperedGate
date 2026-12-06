@@ -52,8 +52,7 @@ static void scanning_draw_cb(Canvas* canvas, void* model_ptr) {
 static bool scanning_input_cb(InputEvent* event, void* context) {
     AppState* app = context;
     if(event->type == InputTypeShort && event->key == InputKeyBack) {
-        view_dispatcher_send_custom_event(app->view_dispatcher,
-                                         (uint32_t)AppCustomEventScanTick + 100);
+        view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventScanStop);
     }
     return true;
 }
@@ -65,6 +64,7 @@ void scene_scanning_on_enter(void* context) {
     app->capture_len       = 0;
     app->capturing         = false;
     app->capture_done_flag = false;
+    app->save_path[0]      = '\0'; /* drop the previous file path / one-shot error text */
 
     /* Determine table size for display */
     uint8_t total = freq_table_all_count;
@@ -93,8 +93,8 @@ bool scene_scanning_on_event(void* context, SceneManagerEvent event) {
     AppState* app = context;
     if(event.type != SceneManagerEventTypeCustom) return false;
 
-    /* Back shortcut from input callback */
-    if(event.event == (uint32_t)AppCustomEventScanTick + 100) {
+    /* Back pressed (sent by the input callback) */
+    if(event.event == AppCustomEventScanStop) {
         furi_timer_stop(app->scan_timer);
         /* Radio cleanup happens in on_exit in the correct order:
            signal_capture_stop (stop async RX) → freq_scanner_stop (idle/sleep).
@@ -105,14 +105,24 @@ bool scene_scanning_on_event(void* context, SceneManagerEvent event) {
     }
 
     if(event.event == AppCustomEventScanTick) {
-        /* Check if ISR set capture_done */
-        if(__atomic_load_n(&app->capture_done_flag, __ATOMIC_ACQUIRE)) {
+        /* Everything below runs in the main thread: it is the only thread that
+         * talks to the radio. Read `capturing` BEFORE the done flag: the capture
+         * ISR publishes the flag first and drops `capturing` second. */
+        bool capturing = app->capturing;
+        bool done      = __atomic_load_n(&app->capture_done_flag, __ATOMIC_ACQUIRE);
+
+        if(done) {
             __atomic_store_n(&app->capture_done_flag, false, __ATOMIC_RELEASE);
             furi_timer_stop(app->scan_timer);
             signal_capture_stop(app);
             scene_manager_next_scene(app->scene_manager, SceneSuccess);
             return true;
         }
+        if(capturing) {
+            return true; /* capture engine owns the radio; wait for it to finish */
+        }
+
+        bool found = freq_scanner_tick(app);
 
         uint8_t total = freq_table_all_count;
         switch(app->freq_range) {
@@ -121,27 +131,25 @@ bool scene_scanning_on_event(void* context, SceneManagerEvent event) {
         default: break;
         }
 
+        if(found) {
+            /* Scanner locked — notify user and start raw capture */
+            notification_message(app->notifications, &sequence_success);
+            signal_capture_start(app);
+        }
+
         with_view_model(
             app->view_scanning, ScanningModel* m, {
                 m->freq_mhz   = app->current_freq_mhz;
                 m->rssi       = app->current_rssi;
                 m->freq_index = app->freq_index;
                 m->freq_total = total;
-                snprintf(m->status, sizeof(m->status), "%.3f MHz  %d dBm",
-                         (double)app->current_freq_mhz, (int)app->current_rssi);
-            },
-            true);
-        return true;
-    }
-
-    if(event.event == AppCustomEventSignalFound) {
-        /* Scanner locked — notify user and start raw capture */
-        notification_message(app->notifications, &sequence_success);
-        signal_capture_start(app);
-        with_view_model(
-            app->view_scanning, ScanningModel* m, {
-                snprintf(m->status, sizeof(m->status), "LOCKED  %.3f MHz",
-                         (double)app->current_freq_mhz);
+                if(found) {
+                    snprintf(m->status, sizeof(m->status), "LOCKED  %.3f MHz",
+                             (double)app->current_freq_mhz);
+                } else {
+                    snprintf(m->status, sizeof(m->status), "%.3f MHz  %d dBm",
+                             (double)app->current_freq_mhz, (int)app->current_rssi);
+                }
             },
             true);
         return true;
