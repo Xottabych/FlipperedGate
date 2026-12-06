@@ -54,7 +54,9 @@ AppState* app_alloc(void) {
     app->cpu_mhz = 64;
 
     /* Default settings */
-    app->rssi_threshold    = -85;
+    /* -70 dBm: measured on a real Flipper, the internal antenna's noise floor is
+     * about -81..-88 dBm, so -85 fired on noise and filled the buffer with junk. */
+    app->rssi_threshold    = -70;
     app->squelch_threshold = 30;
     app->freq_range        = FreqRange_433;
     app->dwell_ms          = 200;

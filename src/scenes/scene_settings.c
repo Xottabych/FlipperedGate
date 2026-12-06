@@ -7,6 +7,7 @@ static const int8_t rssi_values[] = {
     -60, -65, -70, -75, -80, -85, -90, -95, -100, -105, -110,
 };
 #define RSSI_COUNT 11
+#define RSSI_DEFAULT_IDX 2 /* -70 dBm; keep in sync with the default in app_alloc() */
 
 /* ── Frequency range ──────────────────────────────────────────────────────── */
 
@@ -53,7 +54,7 @@ static const char* const fixed_freq_labels[] = {
 static void rssi_change_cb(VariableItem* item) {
     AppState* app = variable_item_get_context(item);
     uint8_t   idx = variable_item_get_current_value_index(item);
-    if(idx >= RSSI_COUNT) idx = 5;
+    if(idx >= RSSI_COUNT) idx = RSSI_DEFAULT_IDX;
     app->rssi_threshold = rssi_values[idx];
     char val[10];
     snprintf(val, sizeof(val), "%d dBm", (int)app->rssi_threshold);
@@ -127,8 +128,8 @@ void scene_settings_on_enter(void* context) {
     VariableItem* item;
 
     /* 1 — RSSI Threshold */
-    item = variable_item_list_add(list, "RSSI Threshold", RSSI_COUNT, rssi_change_cb, app);
-    uint8_t rssi_idx = 5;
+    item = variable_item_list_add(list, "Min RSSI", RSSI_COUNT, rssi_change_cb, app); /* short: "RSSI Threshold" pushed the value off the row */
+    uint8_t rssi_idx = RSSI_DEFAULT_IDX;
     for(uint8_t i = 0; i < RSSI_COUNT; i++) {
         if(rssi_values[i] == app->rssi_threshold) { rssi_idx = i; break; }
     }
