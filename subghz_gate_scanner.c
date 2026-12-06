@@ -110,14 +110,7 @@ AppState* app_alloc(void) {
         app->view_dispatcher, AppViewSettings,
         variable_item_list_get_view(app->view_settings));
 
-    /* Recent files (Submenu) */
-    FURI_LOG_I("GateApp", "alloc: view_recent");
-    app->view_recent = submenu_alloc();
-    view_dispatcher_add_view(
-        app->view_dispatcher, AppViewRecent,
-        submenu_get_view(app->view_recent));
-
-    /* Decode .sub file browser (Submenu) */
+    /* Recent captures / decode browser (Submenu) */
     FURI_LOG_I("GateApp", "alloc: view_decode");
     app->view_decode = submenu_alloc();
     view_dispatcher_add_view(
@@ -170,14 +163,12 @@ void app_free(AppState* app) {
 
     FURI_LOG_I("GateApp", "free: views");
     view_dispatcher_remove_view(app->view_dispatcher, AppViewDecode);
-    view_dispatcher_remove_view(app->view_dispatcher, AppViewRecent);
     view_dispatcher_remove_view(app->view_dispatcher, AppViewSettings);
     view_dispatcher_remove_view(app->view_dispatcher, AppViewSuccess);
     view_dispatcher_remove_view(app->view_dispatcher, AppViewScanning);
     view_dispatcher_remove_view(app->view_dispatcher, AppViewMainMenu);
 
     submenu_free(app->view_decode);
-    submenu_free(app->view_recent);
     variable_item_list_free(app->view_settings);
     view_free(app->view_success);
     view_free(app->view_scanning);

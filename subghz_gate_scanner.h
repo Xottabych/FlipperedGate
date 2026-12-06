@@ -35,9 +35,7 @@ typedef enum {
     AppViewScanning,
     AppViewSuccess,
     AppViewSettings,
-    AppViewRecent,
     AppViewDecode,
-    AppViewCount,
 } AppView;
 
 /* Custom event ids. The main menu uses its own range (0x100..), see
@@ -46,7 +44,6 @@ typedef enum {
 typedef enum {
     AppCustomEventScanTick = 0x200, /* posted by the scan timer; handled in the main thread */
     AppCustomEventScanStop,         /* Back pressed on the scanning screen */
-    AppCustomEventCaptureDone,
     AppCustomEventSaveOk,
     AppCustomEventSaveError,
 } AppCustomEvent;
@@ -82,7 +79,6 @@ typedef struct {
     View*             view_scanning;
     View*             view_success;
     VariableItemList* view_settings;
-    Submenu*          view_recent;
     Submenu*          view_decode;
 
     /* Scanner state */

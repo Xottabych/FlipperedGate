@@ -46,6 +46,56 @@ bool file_manager_write_raw_data(File* file, const int32_t* pulses, uint16_t cou
     return storage_file_write(file, "\n", 1) > 0;
 }
 
+/* "Gate_433_92_1733500000.sub" -> true, *ts = 1733500000. Anything else -> false. */
+static bool capture_name_ts(const char* name, uint32_t* ts) {
+    static const char prefix[] = "Gate_";
+    static const char suffix[] = ".sub";
+    size_t n = strlen(name);
+    if(n < sizeof(prefix) + sizeof(suffix)) return false;
+    if(strncmp(name, prefix, sizeof(prefix) - 1) != 0) return false;
+    if(strcmp(name + n - (sizeof(suffix) - 1), suffix) != 0) return false;
+    const char* us = strrchr(name, '_');
+    if(!us || us[1] < '0' || us[1] > '9') return false;
+    *ts = (uint32_t)strtoul(us + 1, NULL, 10); /* stops at ".sub" */
+    return true;
+}
+
+void file_manager_list_captures(AppState* app) {
+    uint32_t ts[RECENT_FILES_MAX];
+    uint8_t  count = 0;
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File*    dir     = storage_file_alloc(storage);
+
+    if(storage_dir_open(dir, FILE_MANAGER_SAVE_DIR)) {
+        FileInfo fi;
+        char     name[sizeof(app->recent_files[0])];
+        while(storage_dir_read(dir, &fi, name, sizeof(name))) {
+            uint32_t t;
+            if(file_info_is_dir(&fi) || !capture_name_ts(name, &t)) continue;
+
+            /* insert into the list kept sorted newest first; drop the oldest if full */
+            uint8_t pos = count;
+            while(pos > 0 && ts[pos - 1] < t) pos--;
+            if(pos >= RECENT_FILES_MAX) continue;
+            uint8_t last = (count < RECENT_FILES_MAX) ? count : (RECENT_FILES_MAX - 1);
+            for(uint8_t i = last; i > pos; i--) {
+                ts[i] = ts[i - 1];
+                memcpy(app->recent_files[i], app->recent_files[i - 1], sizeof(name));
+            }
+            ts[pos] = t;
+            memcpy(app->recent_files[pos], name, sizeof(name));
+            app->recent_files[pos][sizeof(name) - 1] = '\0';
+            if(count < RECENT_FILES_MAX) count++;
+        }
+        storage_dir_close(dir);
+    }
+
+    storage_file_free(dir);
+    furi_record_close(RECORD_STORAGE);
+    app->recent_files_count = count;
+}
+
 bool file_manager_save(AppState* app) {
     if(app->capture_len == 0) return false;
 

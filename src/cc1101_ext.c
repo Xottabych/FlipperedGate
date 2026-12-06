@@ -1,6 +1,8 @@
 #include "cc1101_ext.h"
 
-/* OOK 650 baud async config (matches FuriHalSubGhzPresetOok650Async) */
+/* OOK async config for the external module. Based on the official OOK 650 preset
+ * (lib/subghz/devices/cc1101_configs.c) but with a narrower receive filter
+ * (MDMCFG4 0xF7 ~58 kHz instead of 650 kHz). */
 static const uint8_t cc1101_ook_regs[][2] = {
     {CC1101_IOCFG0,   0x0D}, /* GD0: assert on carrier sense / RSSI above threshold */
     {CC1101_FIFOTHR,  0x47},
@@ -8,7 +10,7 @@ static const uint8_t cc1101_ook_regs[][2] = {
     {CC1101_FSCTRL1,  0x06},
     {CC1101_MDMCFG4,  0xF7}, /* OOK, 4.8 kBaud */
     {CC1101_MDMCFG3,  0x83},
-    {CC1101_MDMCFG2,  0x38}, /* OOK, no sync word detection */
+    {CC1101_MDMCFG2,  0x30}, /* ASK/OOK, no preamble/sync, Manchester OFF (official preset value) */
     {CC1101_MDMCFG1,  0x23},
     {CC1101_MDMCFG0,  0x4B},
     {CC1101_MCSM0,    0x18},
@@ -109,15 +111,6 @@ void cc1101_write_reg(AppState* app, uint8_t addr, uint8_t val) {
     cs_high(app);
 }
 
-uint8_t cc1101_read_reg(AppState* app, uint8_t addr) {
-    cs_low(app);
-    spi_wait_miso_low(app);
-    spi_write_byte(app, (addr & 0x3F) | 0x80); /* read, single byte */
-    uint8_t val = spi_read_byte(app);
-    cs_high(app);
-    return val;
-}
-
 /* Read status register (requires burst bit) */
 static uint8_t cc1101_read_status(AppState* app, uint8_t addr) {
     cs_low(app);
@@ -137,14 +130,20 @@ void cc1101_strobe(AppState* app, uint8_t cmd) {
 
 /* ── High-level CC1101 API ───────────────────────────────────────────────── */
 
-bool cc1101_ext_init(AppState* app) {
+Cc1101InitStatus cc1101_ext_init(AppState* app) {
     /* Enable 5V on GPIO Pin 1 so the external module works on battery.
      * Guard against double-enable (calling enable twice is undefined on the
-     * charger IC and can leave the boost converter in a bad state). */
+     * charger IC and can leave the boost converter in a bad state).
+     * furi_hal_power_enable_otg() waits 30 ms itself and reports whether the
+     * boost converter really came up. */
     if(!app->otg_enabled) {
-        furi_hal_power_enable_otg();
+        if(!furi_hal_power_enable_otg()) {
+            FURI_LOG_W("CC1101", "5V (OTG) did not come up");
+            furi_hal_power_disable_otg();
+            return Cc1101InitNoPower;
+        }
         app->otg_enabled = true;
-        furi_delay_ms(50); /* allow boost converter + CC1101 to stabilise (battery-safe) */
+        furi_delay_ms(20); /* let the CC1101 power up */
     }
 
     /* Configure GPIO directions */
@@ -179,14 +178,14 @@ bool cc1101_ext_init(AppState* app) {
             furi_hal_power_disable_otg();
             app->otg_enabled = false;
         }
-        return false;
+        return Cc1101InitNotFound;
     }
 
     /* Write modulation-appropriate register configuration */
     cc1101_apply_modulation(app);
 
     FURI_LOG_I("CC1101", "External CC1101 initialised OK");
-    return true;
+    return Cc1101InitOk;
 }
 
 void cc1101_apply_modulation(AppState* app) {

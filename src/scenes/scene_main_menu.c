@@ -3,7 +3,7 @@
 #include "../cc1101_ext.h"
 #include "../frequency_scanner.h"
 
-#define MENU_ITEM_COUNT 4
+#define MENU_ITEM_COUNT 3
 
 /* Menu choices travel as custom events. Their own id range keeps them apart from
  * AppCustomEvent (0x200..): a scanner event that arrives late, after the scene
@@ -12,9 +12,8 @@
 
 typedef enum {
     MenuItemStartScan = 0,
-    MenuItemRecent    = 1,
-    MenuItemDecode    = 2,
-    MenuItemSettings  = 3,
+    MenuItemDecode    = 1,
+    MenuItemSettings  = 2,
 } MenuItem;
 
 typedef struct {
@@ -54,8 +53,7 @@ static void menu_draw_cb(Canvas* canvas, void* model) {
     /* ── 4 menu rows (each 12px tall, starting at y=13) ────────────────── */
     static const char* const labels[MENU_ITEM_COUNT] = {
         "Start Scan",
-        "Recent Files",
-        "Decode .sub",
+        "Recent Captures",
         "Settings",
     };
 
@@ -145,15 +143,18 @@ bool scene_main_menu_on_event(void* context, SceneManagerEvent event) {
     if(item == MenuItemStartScan) {
         if(app->antenna_mode == AntennaExternal) {
             FURI_LOG_I("GateApp", "scan: cc1101_ext_init");
-            app->cc1101_present = cc1101_ext_init(app);
+            Cc1101InitStatus st = cc1101_ext_init(app);
+            app->cc1101_present = (st == Cc1101InitOk);
             if(!app->cc1101_present) {
-                /* The error screen shows an error only when there is no capture;
-                 * a stale capture from an earlier scan would be shown instead. */
+                /* scene_success shows save_path as the error text only when there is
+                 * no capture; a stale capture from an earlier scan would hide it. */
                 app->capture_len = 0;
                 snprintf(
                     app->save_path,
                     sizeof(app->save_path),
-                    "CC1101 not found!\nCheck SPI wiring.");
+                    "%s",
+                    (st == Cc1101InitNoPower) ? "5V on GPIO failed!\nCharge the battery." :
+                                                "CC1101 not found!\nCheck SPI wiring.");
                 scene_manager_next_scene(app->scene_manager, SceneSuccess);
                 return true;
             }
@@ -166,11 +167,6 @@ bool scene_main_menu_on_event(void* context, SceneManagerEvent event) {
         furi_timer_start(app->scan_timer, furi_ms_to_ticks(app->dwell_ms));
         FURI_LOG_I("GateApp", "scan: entering scene");
         scene_manager_next_scene(app->scene_manager, SceneScanning);
-        return true;
-    }
-
-    if(item == MenuItemRecent) {
-        scene_manager_next_scene(app->scene_manager, SceneRecent);
         return true;
     }
 

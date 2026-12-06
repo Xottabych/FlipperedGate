@@ -26,11 +26,11 @@ static void scanning_draw_cb(Canvas* canvas, void* model_ptr) {
     canvas_set_font(canvas, FontSecondary);
     canvas_draw_str(canvas, 2, 26, m->status);
 
-    /* RSSI bar: -120 dBm = 0%, -20 dBm = 100%, scaled to 100 px */
+    /* RSSI bar: -120 dBm = 0%, -20 dBm = 100% */
     int32_t rssi_clamped = m->rssi;
     if(rssi_clamped < -120) rssi_clamped = -120;
     if(rssi_clamped > -20)  rssi_clamped = -20;
-    int bar_w = (int)((rssi_clamped + 120) * 100 / 100);
+    int bar_w = (int)((rssi_clamped + 120) * 94 / 100); /* frame is 96 px wide: 94 px inside */
     canvas_draw_str(canvas, 2, 37, "RSSI");
     canvas_draw_frame(canvas, 28, 29, 96, 10);
     if(bar_w > 0) {

@@ -16,11 +16,6 @@ const FreqEntry freq_table_433[] = {
 };
 const uint8_t freq_table_433_count = 5;
 
-const FreqEntry freq_table_868[] = {
-    {868300000}, {868350000}, {868950000},
-};
-const uint8_t freq_table_868_count = 3;
-
 const FreqEntry freq_table_315[] = {
     {315000000}, {318000000}, {390000000}, {418000000},
 };
@@ -48,7 +43,7 @@ static void scanner_select_table(AppState* app, const FreqEntry** table, uint8_t
 
 /* ── Public API ─────────────────────────────────────────────────────────── */
 
-void freq_scanner_init(AppState* app) {
+void freq_scanner_start(AppState* app) {
     app->freq_index  = 0;
     app->current_rssi = -120;
 
@@ -84,10 +79,6 @@ void freq_scanner_init(AppState* app) {
     app->current_freq_mhz = start_freq_hz / 1000000.0f;
     app->capture_freq_hz  = start_freq_hz;
     app->dwell_start_tick = furi_get_tick();
-}
-
-void freq_scanner_start(AppState* app) {
-    freq_scanner_init(app);
 }
 
 void freq_scanner_stop(AppState* app) {

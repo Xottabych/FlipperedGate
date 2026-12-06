@@ -10,4 +10,6 @@ App(
     fap_description="Sub-GHz gate/barrier scanner (external & built-in CC1101)",
     fap_author="FlipperedGate",
     fap_icon="images/GateApp.png",
+    # explicit list: tests/ holds host-side unit tests (tests/run.sh) that must not be built into the .fap
+    sources=["subghz_gate_scanner.c", "src/*.c", "src/scenes/*.c"],
 )

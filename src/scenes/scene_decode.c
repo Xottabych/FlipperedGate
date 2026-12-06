@@ -34,35 +34,13 @@ void scene_decode_on_enter(void* context) {
     AppState* app = context;
     Submenu*  sub = app->view_decode;
     submenu_reset(sub);
-    submenu_set_header(sub, "Decode .sub File");
+    submenu_set_header(sub, "Recent Captures");
 
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    File*    dir     = storage_file_alloc(storage);
-
-    app->recent_files_count = 0;
-
-    if(storage_dir_open(dir, FILE_MANAGER_SAVE_DIR)) {
-        FileInfo fi;
-        char     name[64];
-        while(storage_dir_read(dir, &fi, name, sizeof(name)) &&
-              app->recent_files_count < RECENT_FILES_MAX) {
-            if(strstr(name, ".sub")) {
-                strncpy(
-                    app->recent_files[app->recent_files_count], name,
-                    sizeof(app->recent_files[0]) - 1);
-                app->recent_files[app->recent_files_count]
-                                 [sizeof(app->recent_files[0]) - 1] = '\0';
-                app->recent_files_count++;
-            }
-        }
-        storage_dir_close(dir);
-    }
-
-    storage_file_free(dir);
-    furi_record_close(RECORD_STORAGE);
+    /* This app's own captures, newest first */
+    file_manager_list_captures(app);
 
     if(app->recent_files_count == 0) {
-        submenu_add_item(sub, "No .sub files found", 0, NULL, NULL);
+        submenu_add_item(sub, "No captures yet", 0, NULL, NULL);
     } else {
         for(uint8_t i = 0; i < app->recent_files_count; i++) {
             submenu_add_item(sub, app->recent_files[i], i, decode_file_cb, app);

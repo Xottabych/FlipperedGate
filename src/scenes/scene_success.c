@@ -13,9 +13,12 @@ typedef enum {
     ProtoRAW,
 } ProtoType;
 
-static ProtoType detect_proto(const int32_t* buf, uint16_t len) {
+/* `keeloq_frame`: keeloq_try_decode() found a real KeeLoq frame (preamble + gap +
+ * 64 bits). A long burst alone is not enough to call a signal rolling code. */
+static ProtoType detect_proto(const int32_t* buf, uint16_t len, bool keeloq_frame) {
     if(len == 0) return ProtoRAW;
-    if(len >= 100) return ProtoRolling; /* Keeloq / long rolling-code packet */
+    if(keeloq_frame) return ProtoRolling;
+    if(len >= 100) return ProtoRAW;
 
     uint32_t min_d = UINT32_MAX, max_d = 0;
     for(uint16_t i = 0; i < len; i++) {
@@ -119,7 +122,7 @@ static void success_draw_cb(Canvas* canvas, void* model_ptr) {
         canvas_draw_str_aligned(canvas, 64, 11, AlignCenter, AlignBottom, "No Signal");
         canvas_set_color(canvas, ColorBlack);
         canvas_set_font(canvas, FontSecondary);
-        canvas_draw_str_aligned(canvas, 64, 38, AlignCenter, AlignCenter, m->path_str);
+        elements_multiline_text_aligned(canvas, 64, 38, AlignCenter, AlignCenter, m->path_str);
         canvas_draw_str_aligned(canvas, 64, 62, AlignCenter, AlignBottom, "[Back]");
         return;
     }
@@ -171,13 +174,17 @@ static void success_draw_cb(Canvas* canvas, void* model_ptr) {
 
 static bool success_input_cb(InputEvent* event, void* context) {
     AppState* app = context;
+    /* Back, short or long, leaves for the main menu. If a long press were left to
+     * the navigation callback it would go "back" into the scanning scene, which
+     * has no radio or timer running any more. */
+    if(event->key == InputKeyBack &&
+       (event->type == InputTypeShort || event->type == InputTypeLong)) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventSaveError);
+        return true;
+    }
     if(event->type != InputTypeShort) return false;
     if(event->key == InputKeyOk) {
         view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventSaveOk);
-        return true;
-    }
-    if(event->key == InputKeyBack) {
-        view_dispatcher_send_custom_event(app->view_dispatcher, AppCustomEventSaveError);
         return true;
     }
     return false;
@@ -191,14 +198,16 @@ void scene_success_on_enter(void* context) {
     bool is_error = (app->capture_len == 0 || !signal_capture_is_valid(app));
     bool is_dup   = (!is_error && signal_capture_is_duplicate(app));
 
-    ProtoType proto = is_error ? ProtoRAW : detect_proto(app->capture_buf, app->capture_len);
-
-    /* Run KeeLoq decoding on main thread before locking the model */
+    /* Run KeeLoq decoding on main thread before locking the model. It zeroes
+     * kl_result, so kl_result.frame is false when nothing was found. */
     KeeLoqResult kl_result;
     memset(&kl_result, 0, sizeof(kl_result));
-    if(!is_error && !is_dup && proto == ProtoRolling) {
+    if(!is_error && !is_dup) {
         keeloq_try_decode(app->capture_buf, app->capture_len, &kl_result);
     }
+
+    ProtoType proto =
+        is_error ? ProtoRAW : detect_proto(app->capture_buf, app->capture_len, kl_result.frame);
 
     with_view_model(
         app->view_success,
@@ -227,28 +236,21 @@ void scene_success_on_enter(void* context) {
                 m->path_str[0] = '\0';
 
                 if(proto == ProtoRolling) {
-                    if(kl_result.hop || kl_result.fix) {
-                        /* Frame was extracted successfully */
-                        snprintf(m->kl_sn_str, sizeof(m->kl_sn_str),
-                                 "SN:%07lX BTN:%X",
-                                 (unsigned long)kl_result.serial,
-                                 (unsigned)kl_result.btn);
-                        if(kl_result.decoded) {
-                            snprintf(m->kl_id_str, sizeof(m->kl_id_str),
-                                     "%s | CNT:%u",
-                                     kl_result.mfr_name, (unsigned)kl_result.cnt);
-                        } else {
-                            snprintf(m->kl_id_str, sizeof(m->kl_id_str),
-                                     "No key in DB");
-                        }
-                        snprintf(m->kl_hop_str, sizeof(m->kl_hop_str),
-                                 "Hop:%08lX", (unsigned long)kl_result.hop);
+                    /* A KeeLoq frame was extracted (that is what makes it Rolling) */
+                    snprintf(m->kl_sn_str, sizeof(m->kl_sn_str),
+                             "SN:%07lX BTN:%X",
+                             (unsigned long)kl_result.serial,
+                             (unsigned)kl_result.btn);
+                    if(kl_result.decoded) {
+                        snprintf(m->kl_id_str, sizeof(m->kl_id_str),
+                                 "%s | CNT:%u",
+                                 kl_result.mfr_name, (unsigned)kl_result.cnt);
                     } else {
-                        /* Frame extraction failed — can't decode timing */
-                        snprintf(m->kl_sn_str, sizeof(m->kl_sn_str), "Cannot parse frame");
-                        snprintf(m->kl_id_str, sizeof(m->kl_id_str), "Rolling (RAW saved)");
-                        m->kl_hop_str[0] = '\0';
+                        snprintf(m->kl_id_str, sizeof(m->kl_id_str),
+                                 "No key in DB");
                     }
+                    snprintf(m->kl_hop_str, sizeof(m->kl_hop_str),
+                             "Hop:%08lX", (unsigned long)kl_result.hop);
                     m->waveform_len = 0;
                 } else {
                     /* Downsample to 64 pulses for waveform display */
